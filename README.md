@@ -10,9 +10,21 @@ It has two modes:
   |p(z)|, so roots glow white. You can drag the numbered **roots** and the
   coefficients follow, or drag a lettered **coefficient** and the roots follow.
   Roots are tracked continuously, so if you loop a coefficient around and back you
-  can watch the roots come home permuted. Use *Set reference* first and the panel
-  shows the resulting permutation in cycle notation, so you can try the
-  commutator tricks from the video.
+  can watch the roots come home permuted. Every root and coefficient leaves a
+  **ghost** at its fixed position. Drag a handle back near its ghost and it snaps
+  exactly home. *Fix roots/coefficients* moves the ghosts to the current
+  positions. The panel shows the permutation that takes the roots onto their
+  ghosts in cycle notation, so you can try the commutator tricks from the video.
+  Trails show where things have been: solid colored lines for roots, white dashed
+  lines for coefficients.
+  **Shift-click** roots to put them in a cycle group (selection order = cycle
+  order). Dragging any grouped root moves the whole group along arcs around its
+  centre: each root heads for the next one's position, the direction you drag
+  sets the way round, and landing one root lands them all. The group's sum, and
+  therefore coefficient *b*, is held fixed throughout, and the drag keeps
+  cycling as long as you keep going round. While you drag, the dragged root's next landing
+  spot glows and a dotted arc previews the way there. *Random roots* and *Random coefficients*
+  generate a fresh polynomial either way round.
 - **Fractal**: the roots of *every* polynomial of degree *n* whose coefficients come
   from a small set of allowed values (±1 by default, as in Littlewood
   polynomials, whose roots form the *Littlewood fractal*), drawn as a log-density heatmap. You can drag the allowed values

@@ -1,8 +1,9 @@
 import { DomainRenderer, DensityRenderer } from './gl.ts';
-import { coeffsFromRoots, trackRoots } from './solver.ts';
+import { aberth, coeffsFromRoots, initialGuesses, trackRoots } from './solver.ts';
 import { decodeState, encodeState, DEFAULT_LEGAL, type AppState } from './state.ts';
 import { toScreen, toWorld, zoomAt, fitView, niceStep, type View } from './view.ts';
 import { fmtComplex, fmtTick, fmtCount, sup, sub } from './format.ts';
+import { makeCycle, progress, groupPositions, arcPoint, wrapPi, type Cycle } from './cycle.ts';
 import FractalWorker from './fractal.worker.ts?worker';
 import type { FractalJob, FractalMsg } from './fractal.worker.ts';
 
@@ -40,8 +41,42 @@ const R = {
   cr: new Float64Array(9), ci: new Float64Array(9),
   lead: [1, 0] as [number, number],
 };
-let trails: number[][] = [];
-let ref: { zr: Float64Array; zi: Float64Array } | null = null;
+let trails: number[][] = [];     // per root: flat [x0, y0, x1, y1, ...]
+let coefTrails: number[][] = []; // per coefficient index j
+
+function clearTrails() {
+  trails = Array.from({ length: R.n }, () => []);
+  coefTrails = Array.from({ length: R.n + 1 }, () => []);
+}
+/**
+ * Anchors: the "ghost" positions of every root and coefficient. Ghosts are drawn wherever a
+ * handle has moved off its anchor, dragging a handle back near its anchor snaps it home, and
+ * the permutation readout compares the roots against the root anchors.
+ */
+let anchor: { zr: Float64Array; zi: Float64Array; cr: Float64Array; ci: Float64Array } | null = null;
+
+/** Shift-selected roots, in selection order; dragging one cycles them all along arcs. */
+let group: number[] = [];
+
+function clearGroup() {
+  group = [];
+  readoutDirty = true;
+}
+
+function toggleGroup(i: number) {
+  const at = group.indexOf(i);
+  if (at >= 0) group.splice(at, 1); else group.push(i);
+  readoutDirty = true;
+}
+
+function fixAnchors() {
+  anchor = {
+    zr: R.zr.slice(0, R.n), zi: R.zi.slice(0, R.n),
+    cr: R.cr.slice(0, R.n + 1), ci: R.ci.slice(0, R.n + 1),
+  };
+  clearTrails();
+  readoutDirty = true;
+}
 
 function recomputeCoeffs() {
   coeffsFromRoots(R.n, R.lead[0], R.lead[1], R.zr, R.zi, R.cr, R.ci);
@@ -53,8 +88,8 @@ function loadRootsModel() {
   R.lead = [...s.lead];
   s.roots.forEach(([x, y], k) => { R.zr[k] = x; R.zi[k] = y; });
   recomputeCoeffs();
-  trails = Array.from({ length: R.n }, () => []);
-  ref = null;
+  fixAnchors();
+  clearGroup();
 }
 
 function saveRootsModel() {
@@ -97,6 +132,7 @@ function frame() {
   octx.clearRect(0, 0, cssW, cssH);
   drawOverlay(octx, cssW, cssH);
   if (readoutDirty) { updateReadout(); readoutDirty = false; }
+  if (drag?.kind === 'group') invalidate();
 }
 
 function renderGL(w: number, h: number, pxRatio: number) {
@@ -161,37 +197,90 @@ function place(v: View, w: number, h: number, x: number, y: number) {
   return { sx: cx, sy: cy, off: cx !== sx || cy !== sy };
 }
 
+const MATH_FONT = 'italic 17px "STIX Two Math", "Cambria Math", "Times New Roman", serif';
+
+function drawGhosts(ctx: CanvasRenderingContext2D, w: number, h: number, v: View) {
+  ctx.save();
+  ctx.globalAlpha = 0.5;
+  ctx.setLineDash([3, 3]);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const moved = (x: number, y: number, ax: number, ay: number) => Math.hypot(x - ax, y - ay) > 1.5 * v.scale;
+  if (state.mode === 'roots' && anchor) {
+    if ($<HTMLInputElement>('r-coefs').checked) {
+      ctx.font = MATH_FONT;
+      for (let j = 0; j <= R.n; j++) {
+        if (!moved(R.cr[j], R.ci[j], anchor.cr[j], anchor.ci[j])) continue;
+        const { sx, sy } = place(v, w, h, anchor.cr[j], anchor.ci[j]);
+        ctx.beginPath(); ctx.arc(sx, sy, 11, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.fillText(LETTERS[R.n - j], sx, sy - 1);
+      }
+    }
+    ctx.font = '600 11px system-ui, sans-serif';
+    for (let k = 0; k < R.n; k++) {
+      if (!moved(R.zr[k], R.zi[k], anchor.zr[k], anchor.zi[k])) continue;
+      const { sx, sy } = place(v, w, h, anchor.zr[k], anchor.zi[k]);
+      const col = ROOT_COLORS[k % ROOT_COLORS.length];
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      // label below-left, so it doesn't collide with the chip of a root sitting on this ghost
+      ctx.fillText(String(k + 1), sx - 12, sy + 12.5);
+    }
+  } else if (state.mode === 'fractal' && drag?.kind === 'legal' && ghost && !ghost.snapped) {
+    const { sx, sy } = place(v, w, h, ghost.x, ghost.y);
+    ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+  // snapped: a halo says "you're home"
+  if (drag && ghost?.snapped && (drag.kind === 'root' || drag.kind === 'coef' || drag.kind === 'legal' || drag.kind === 'group')) {
+    const { sx, sy } = place(v, w, h, ghost.x, ghost.y);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(142, 162, 255, 0.95)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sx, sy, drag.kind === 'coef' ? 15 : 10, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+}
+
 function drawOverlay(ctx: CanvasRenderingContext2D, w: number, h: number) {
   const v = curView();
   if (state.axes) drawAxes(ctx, w, h, v);
+  drawGhosts(ctx, w, h, v);
   ctx.save();
   if (state.mode === 'roots') {
     const showTrails = $<HTMLInputElement>('r-trails').checked;
     if (showTrails) {
-      ctx.lineWidth = 1.5;
-      ctx.lineJoin = 'round';
-      trails.forEach((t, k) => {
-        if (t.length < 4) return;
-        ctx.strokeStyle = ROOT_COLORS[k % ROOT_COLORS.length];
-        ctx.globalAlpha = 0.75;
+      const path = (t: number[]) => {
         ctx.beginPath();
         for (let p = 0; p < t.length; p += 2) {
           const [sx, sy] = toScreen(v, w, h, t[p], t[p + 1]);
           if (p === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
         }
         ctx.stroke();
+      };
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      // coefficient trails: white, dashed, thinner, like the white coefficient rings
+      if ($<HTMLInputElement>('r-coefs').checked) {
+        ctx.setLineDash([6, 5]);
+        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = 0.6;
+        coefTrails.forEach((t) => { if (t.length >= 4) path(t); });
+        ctx.setLineDash([]);
+      }
+      // root trails: solid, in each root's color
+      ctx.lineWidth = 1.75;
+      ctx.globalAlpha = 0.8;
+      trails.forEach((t, k) => {
+        if (t.length < 4) return;
+        ctx.strokeStyle = ROOT_COLORS[k % ROOT_COLORS.length];
+        path(t);
       });
       ctx.globalAlpha = 1;
-    }
-    if (ref) {
-      ctx.setLineDash([3, 3]);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
-      for (let k = 0; k < R.n; k++) {
-        const [sx, sy] = toScreen(v, w, h, ref.zr[k], ref.zi[k]);
-        ctx.beginPath(); ctx.arc(sx, sy, 9, 0, Math.PI * 2); ctx.stroke();
-      }
-      ctx.setLineDash([]);
     }
     if ($<HTMLInputElement>('r-coefs').checked) {
       ctx.font = 'italic 17px "STIX Two Math", "Cambria Math", "Times New Roman", serif';
@@ -217,6 +306,15 @@ function drawOverlay(ctx: CanvasRenderingContext2D, w: number, h: number) {
       const { sx, sy, off } = place(v, w, h, R.zr[k], R.zi[k]);
       const col = ROOT_COLORS[k % ROOT_COLORS.length];
       ctx.globalAlpha = off ? 0.5 : 1;
+      if (group.includes(k)) {
+        // selected for cycling: glowing accent ring
+        ctx.save();
+        ctx.shadowColor = 'rgba(142, 162, 255, 0.9)';
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = 2.5; ctx.strokeStyle = '#8ea2ff';
+        ctx.beginPath(); ctx.arc(sx, sy, 9.5, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
       ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.fillStyle = col;
       ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       // label chip
@@ -251,22 +349,78 @@ function drawOverlay(ctx: CanvasRenderingContext2D, w: number, h: number) {
     ctx.globalAlpha = 1;
   }
   ctx.restore();
+  if (drag?.kind === 'group') drawCycleGuide(ctx, w, h, v, drag);
+}
+
+/**
+ * While cycling a group: make the dragged root's next landing spot glow and preview the arc to
+ * it. Until a direction has been chosen, both ways round are shown.
+ */
+function drawCycleGuide(ctx: CanvasRenderingContext2D, w: number, h: number, v: View, g: Extract<Drag, { kind: 'group' }>) {
+  const c = g.c, m = c.px.length;
+  const next = Math.floor(g.t + 1e-9) + 1;                // the landing point ahead
+  const s = (((c.d + next) % m) + m) % m;
+  const [tx, ty] = toScreen(v, w, h, c.px[s], c.py[s]);
+  const undecided = Math.abs(g.sweep) < 0.03;
+  const dirs: (1 | -1)[] = undecided ? [1, -1] : [g.dir];
+  const ACCENT = '142, 162, 255';
+  ctx.save();
+
+  // 1. dotted preview of the remaining path to the target
+  ctx.setLineDash([2, 5]);
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = `rgba(${ACCENT}, ${undecided ? 0.4 : 0.6})`;
+  for (const dir of dirs) {
+    const from = undecided ? 0 : g.t;
+    ctx.beginPath();
+    for (let i = 0; i <= 48; i++) {
+      const u = Math.min(from + ((next - from) * i) / 48, next - 1e-9);
+      const [x, y] = arcPoint(c, c.d, u, dir);
+      const [sx, sy] = toScreen(v, w, h, x, y);
+      if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    }
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // 2. pulsing glow on the target spot, labelled with the root that started there
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 180);
+  ctx.shadowColor = `rgba(${ACCENT}, 1)`;
+  ctx.shadowBlur = 14 + 10 * pulse;
+  ctx.strokeStyle = `rgba(${ACCENT}, ${0.75 + 0.25 * pulse})`;
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(tx, ty, 13 + 3 * pulse, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = `rgba(${ACCENT}, ${0.12 + 0.12 * pulse})`;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  const label = String(group[s] + 1);
+  ctx.font = '600 11px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(8,8,24,0.85)';
+  ctx.beginPath(); ctx.arc(tx - 17, ty + 17, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = `rgb(${ACCENT})`;
+  ctx.fillText(label, tx - 17, ty + 17.5);
+
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- readout
 function permutationText(): string {
-  if (!ref) return '—';
+  if (!anchor) return '—';
   const n = R.n;
   const tol = 30 * state.roots.view!.scale;
   const pairs: [number, number, number][] = [];
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-    pairs.push([Math.hypot(R.zr[i] - ref.zr[j], R.zi[i] - ref.zi[j]), i, j]);
+    pairs.push([Math.hypot(R.zr[i] - anchor.zr[j], R.zi[i] - anchor.zi[j]), i, j]);
   }
   pairs.sort((a, b) => a[0] - b[0]);
   const pi = new Array<number>(n).fill(-1), used = new Array<boolean>(n).fill(false);
   for (const [d, i, j] of pairs) {
     if (pi[i] >= 0 || used[j]) continue;
-    if (d > tol) return 'roots are away from the reference';
+    if (d > tol) return 'roots off their ghosts';
     pi[i] = j; used[j] = true;
   }
   const seen = new Array<boolean>(n).fill(false);
@@ -301,6 +455,9 @@ function updateReadout() {
     el.innerHTML = `<div class="eq">p(z) = ${terms.join(' + ')}</div>
       <div class="cols"><table class="coefs">${coefRows}</table><table>${rootRows}</table></div>`;
     $('r-perm').textContent = permutationText();
+    $('r-group').textContent = group.length === 0 ? 'none'
+      : group.length === 1 ? `${group[0] + 1} (shift-click another root)`
+      : [...group, group[0]].map((r) => r + 1).join(' → ');
   } else {
     const f = state.fractal;
     const k = f.legal.length;
@@ -384,10 +541,30 @@ type Drag =
   | { kind: 'coef'; j: number }
   | { kind: 'legal'; i: number }
   | { kind: 'pan' }
-  | { kind: 'pinch'; dist: number; mx: number; my: number };
+  | { kind: 'pinch'; dist: number; mx: number; my: number }
+  | { kind: 'group'; i: number; c: Cycle; sweep: number; lastAng: number; touch: boolean; t: number; dir: 1 | -1 };
 
 const pointers = new Map<number, { x: number; y: number }>();
 let drag: Drag | null = null;
+
+/** Snap target of the handle being dragged; dragging within SNAP_PX of it snaps exactly onto it. */
+let ghost: { x: number; y: number; snapped: boolean; touch: boolean } | null = null;
+const SNAP_PX = 10, SNAP_PX_TOUCH = 18;
+
+function handlePos(d: Drag): [number, number] | null {
+  if (d.kind === 'root') return [R.zr[d.i], R.zi[d.i]];
+  if (d.kind === 'coef') return [R.cr[d.j], R.ci[d.j]];
+  if (d.kind === 'legal') return [...state.fractal.legal[d.i]];
+  return null;
+}
+
+/** The position a dragged handle snaps back to: its anchor (roots/coefficients) or drag start (legal values). */
+function snapTarget(d: Drag): [number, number] | null {
+  if (d.kind === 'root') return anchor ? [anchor.zr[d.i], anchor.zi[d.i]] : null;
+  if (d.kind === 'coef') return anchor ? [anchor.cr[d.j], anchor.ci[d.j]] : null;
+  if (d.kind === 'legal') return [...state.fractal.legal[d.i]];
+  return null;
+}
 
 function hitTest(sx: number, sy: number, touch: boolean): Drag | null {
   const v = curView();
@@ -410,15 +587,16 @@ function hitTest(sx: number, sy: number, touch: boolean): Drag | null {
 }
 
 function pushTrails() {
-  const v = state.roots.view!;
-  const minStep = 1.5 * v.scale;
-  for (let k = 0; k < R.n; k++) {
-    const t = trails[k] ?? (trails[k] = []);
+  const minStep = 1.5 * state.roots.view!.scale;
+  const push = (list: number[][], k: number, x: number, y: number) => {
+    const t = list[k] ?? (list[k] = []);
     const L = t.length;
-    if (L >= 2 && Math.hypot(t[L - 2] - R.zr[k], t[L - 1] - R.zi[k]) < minStep) continue;
-    t.push(R.zr[k], R.zi[k]);
+    if (L >= 2 && Math.hypot(t[L - 2] - x, t[L - 1] - y) < minStep) return;
+    t.push(x, y);
     if (t.length > 8000) t.splice(0, 2000);
-  }
+  };
+  for (let k = 0; k < R.n; k++) push(trails, k, R.zr[k], R.zi[k]);
+  for (let j = 0; j <= R.n; j++) push(coefTrails, j, R.cr[j], R.ci[j]);
 }
 
 function moveHandle(d: Drag, wx: number, wy: number) {
@@ -453,6 +631,33 @@ function localXY(e: PointerEvent | WheelEvent) {
   return { x: e.clientX - r.left, y: e.clientY - r.top };
 }
 
+let downAt: { x: number; y: number; shift: boolean } | null = null;
+
+/** Drag a member of the cycle group: everyone advances along their arcs together. */
+function moveGroup(g: Extract<Drag, { kind: 'group' }>, px: number, py: number) {
+  const v = curView();
+  const c = g.c, m = c.px.length;
+  let [X, Y] = toWorld(v, cssW, cssH, px, py);
+  const a = Math.atan2(Y - c.cy, X - c.cx);
+  g.sweep += wrapPi(a - g.lastAng);
+  g.lastAng = a;
+  const prog = progress(c, g.sweep);
+  let t = prog.t;
+  // snap onto the nearest landing point: every member then sits exactly on a start position
+  const q = Math.round(t), s = (((c.d + q) % m) + m) % m;
+  const [gx, gy] = toScreen(v, cssW, cssH, c.px[s], c.py[s]);
+  const snapped = Math.hypot(px - gx, py - gy) < (g.touch ? SNAP_PX_TOUCH : SNAP_PX);
+  ghost = { x: c.px[s], y: c.py[s], snapped, touch: g.touch };
+  if (snapped) { t = q; X = c.px[s]; Y = c.py[s]; }
+  g.t = t;
+  g.dir = prog.dir;
+  const { xs, ys } = groupPositions(c, X, Y, t, prog.dir, snapped);
+  group.forEach((r, k) => { R.zr[r] = xs[k]; R.zi[r] = ys[k]; });
+  recomputeCoeffs();
+  pushTrails();
+  readoutDirty = true;
+}
+
 overlay.addEventListener('pointerdown', (e) => {
   overlay.setPointerCapture(e.pointerId);
   const p = localXY(e);
@@ -460,11 +665,36 @@ overlay.addEventListener('pointerdown', (e) => {
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
     if (drag?.kind === 'legal') requestJob(false);
+    ghost = null;
     drag = { kind: 'pinch', dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
     return;
   }
   if (pointers.size > 2) return;
-  drag = hitTest(p.x, p.y, e.pointerType === 'touch') ?? { kind: 'pan' };
+  const touch = e.pointerType === 'touch';
+  downAt = { x: p.x, y: p.y, shift: e.shiftKey };
+  const hit = hitTest(p.x, p.y, touch);
+  if (e.shiftKey && hit?.kind === 'root') {
+    // shift-click: add to / remove from the cycle group, no drag
+    toggleGroup(hit.i);
+    pointers.delete(e.pointerId);
+    drag = null;
+    invalidate();
+    return;
+  }
+  if (hit?.kind === 'root' && group.length >= 2 && group.includes(hit.i)) {
+    const xs = group.map((r) => R.zr[r]), ys = group.map((r) => R.zi[r]);
+    const d = group.indexOf(hit.i);
+    const c = makeCycle(xs, ys, d);
+    const [wx, wy] = toWorld(curView(), cssW, cssH, p.x, p.y);
+    drag = { kind: 'group', i: hit.i, c, sweep: 0, lastAng: Math.atan2(wy - c.cy, wx - c.cx), touch, t: 0, dir: 1 };
+    ghost = { x: xs[d], y: ys[d], snapped: true, touch };
+  } else {
+    drag = hit ?? { kind: 'pan' };
+    const target = snapTarget(drag), cur = handlePos(drag);
+    ghost = target && cur
+      ? { x: target[0], y: target[1], snapped: target[0] === cur[0] && target[1] === cur[1], touch }
+      : null;
+  }
   overlay.classList.add('dragging');
 });
 
@@ -488,8 +718,15 @@ overlay.addEventListener('pointermove', (e) => {
   } else if (drag.kind === 'pan') {
     v.cx -= (p.x - prev.x) * v.scale;
     v.cy += (p.y - prev.y) * v.scale;
+  } else if (drag.kind === 'group') {
+    moveGroup(drag, p.x, p.y);
   } else {
-    const [wx, wy] = toWorld(v, cssW, cssH, p.x, p.y);
+    let [wx, wy] = toWorld(v, cssW, cssH, p.x, p.y);
+    if (ghost) {
+      const [gx, gy] = toScreen(v, cssW, cssH, ghost.x, ghost.y);
+      ghost.snapped = Math.hypot(p.x - gx, p.y - gy) < (ghost.touch ? SNAP_PX_TOUCH : SNAP_PX);
+      if (ghost.snapped) { wx = ghost.x; wy = ghost.y; }
+    }
     moveHandle(drag, wx, wy);
   }
   scheduleSave();
@@ -497,9 +734,14 @@ overlay.addEventListener('pointermove', (e) => {
 });
 
 function endPointer(e: PointerEvent) {
+  const last = pointers.get(e.pointerId);
   if (!pointers.delete(e.pointerId)) return;
+  if (drag?.kind === 'pan' && pointers.size === 0 && downAt && last && !downAt.shift
+      && Math.hypot(last.x - downAt.x, last.y - downAt.y) < 4 && group.length) {
+    clearGroup();
+  }
   if (drag?.kind === 'legal') requestJob(false);
-  if (pointers.size === 0) { drag = null; overlay.classList.remove('dragging'); }
+  if (pointers.size === 0) { drag = null; ghost = null; overlay.classList.remove('dragging'); invalidate(); }
   else if (drag?.kind === 'pinch') drag = { kind: 'pan' };
   scheduleSave();
 }
@@ -533,9 +775,8 @@ function setRootsDegree(n: number) {
   }
   R.n = n;
   recomputeCoeffs();
-  trails = Array.from({ length: R.n }, () => []);
-  ref = null;
-  readoutDirty = true;
+  fixAnchors();
+  clearGroup();
 }
 
 const syncers = [
@@ -561,22 +802,48 @@ $<HTMLInputElement>('axes').addEventListener('change', (e) => {
   state.axes = (e.target as HTMLInputElement).checked; scheduleSave(); invalidate();
 });
 
-$('r-ref').addEventListener('click', () => {
-  ref = { zr: R.zr.slice(0, R.n), zi: R.zi.slice(0, R.n) };
-  trails = Array.from({ length: R.n }, () => []);
-  readoutDirty = true; invalidate();
-});
-$('r-clear').addEventListener('click', () => { trails = Array.from({ length: R.n }, () => []); invalidate(); });
-$('r-random').addEventListener('click', () => {
-  for (let k = 0; k < R.n; k++) {
-    const t = Math.random() * Math.PI * 2, r = 0.3 + 1.2 * Math.sqrt(Math.random());
-    R.zr[k] = r * Math.cos(t); R.zi[k] = r * Math.sin(t);
-  }
-  R.lead = [1, 0];
-  recomputeCoeffs();
-  trails = Array.from({ length: R.n }, () => []);
-  ref = null;
+$('r-fix').addEventListener('click', () => { fixAnchors(); invalidate(); });
+$('r-clear').addEventListener('click', () => { clearTrails(); invalidate(); });
+function afterRandomize() {
+  fixAnchors();
+  clearGroup();
   readoutDirty = true; scheduleSave(); invalidate();
+}
+
+/** Random complex number, uniform in the disk of radius r. */
+function randDisk(r: number): [number, number] {
+  const t = Math.random() * Math.PI * 2, m = r * Math.sqrt(Math.random());
+  return [m * Math.cos(t), m * Math.sin(t)];
+}
+
+function randomLead(): [number, number] {
+  const t = Math.random() * Math.PI * 2, m = 0.6 + 0.8 * Math.random();
+  return [m * Math.cos(t), m * Math.sin(t)];
+}
+
+$('r-rand-roots').addEventListener('click', () => {
+  for (let k = 0; k < R.n; k++) {
+    const [x, y] = randDisk(1.5);
+    R.zr[k] = x; R.zi[k] = y;
+  }
+  R.lead = randomLead();
+  recomputeCoeffs();
+  afterRandomize();
+});
+
+$('r-rand-coefs').addEventListener('click', () => {
+  const n = R.n;
+  R.lead = randomLead();
+  R.cr[n] = R.lead[0]; R.ci[n] = R.lead[1];
+  for (let j = 0; j < n; j++) {
+    const [x, y] = randDisk(1.6);
+    R.cr[j] = x; R.ci[j] = y;
+  }
+  const zr = new Float64Array(n), zi = new Float64Array(n);
+  initialGuesses(n, R.cr, R.ci, zr, zi);
+  aberth(n, R.cr, R.ci, zr, zi, 200);
+  R.zr.set(zr); R.zi.set(zi);
+  afterRandomize();
 });
 $('f-reset').addEventListener('click', () => {
   const k = state.fractal.legal.length;
@@ -646,6 +913,10 @@ $('export').addEventListener('click', () => {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     toast(`Exported ${W}×${H}`);
   }, 'image/png');
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && group.length) { clearGroup(); invalidate(); }
 });
 
 const panel = $('panel'), expand = $('expand');
