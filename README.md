@@ -14,8 +14,8 @@ It has two modes:
   shows the resulting permutation in cycle notation, so you can try the
   commutator tricks from the video.
 - **Fractal**: the roots of *every* polynomial of degree *n* whose coefficients come
-  from a small set of "legal" values (±1 by default, as in Littlewood
-  polynomials), drawn as a log-density heatmap. You can drag the legal values
+  from a small set of allowed values (±1 by default, as in Littlewood
+  polynomials, whose roots form the *Littlewood fractal*), drawn as a log-density heatmap. You can drag the allowed values
   around the plane, use 2–5 of them, and go up to degree 24. When the number of
   combinations exceeds the root budget, a uniform random sample is drawn instead.
 

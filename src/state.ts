@@ -16,7 +16,7 @@ export interface FractalState {
   degree: number;
   legal: [number, number][];
   log10Budget: number;
-  gamma: number;
+  brightness: number; // higher = brighter; the colormap uses v^(1/brightness)
   cmap: number;
   view: View | null;
 }
@@ -45,7 +45,7 @@ export function defaultState(): AppState {
       degree: 16,
       legal: DEFAULT_LEGAL.slice(0, 2).map((c) => [...c] as [number, number]),
       log10Budget: 6.6,
-      gamma: 1,
+      brightness: 1,
       cmap: 0,
       view: null,
     },
@@ -68,7 +68,7 @@ export function encodeState(s: AppState): string {
   q.set('fd', String(s.fractal.degree));
   q.set('fc', s.fractal.legal.map(pair).join(';'));
   q.set('fb', String(r5(s.fractal.log10Budget)));
-  q.set('fg', String(r5(s.fractal.gamma)));
+  q.set('fe', String(r5(s.fractal.brightness)));
   q.set('fm', String(s.fractal.cmap));
   if (s.fractal.view) q.set('fv', viewStr(s.fractal.view));
   return q.toString().replace(/%2C/g, ',').replace(/%3B/g, ';');
@@ -122,8 +122,13 @@ export function decodeState(hash: string): AppState {
   if (fc && fc.length >= 2) s.fractal.legal = fc;
   const fb = num(q.get('fb') ?? undefined, 5, 7.4);
   if (fb !== null) s.fractal.log10Budget = fb;
-  const fg = num(q.get('fg') ?? undefined, 0.3, 2.5);
-  if (fg !== null) s.fractal.gamma = fg;
+  const fe = num(q.get('fe') ?? undefined, 0.4, 3);
+  if (fe !== null) s.fractal.brightness = fe;
+  else {
+    // older links stored a gamma exponent ("contrast") instead
+    const fg = num(q.get('fg') ?? undefined, 0.3, 2.5);
+    if (fg !== null) s.fractal.brightness = Math.min(3, Math.max(0.4, 1 / fg));
+  }
   const fm = num(q.get('fm') ?? undefined, 0, 3);
   if (fm !== null && Number.isInteger(fm)) s.fractal.cmap = fm;
   s.fractal.view = parseView(q.get('fv'));

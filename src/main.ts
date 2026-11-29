@@ -107,7 +107,7 @@ function renderGL(w: number, h: number, pxRatio: number) {
     for (let j = 0; j <= R.n; j++) { coef[2 * j] = R.cr[j]; coef[2 * j + 1] = R.ci[j]; }
     domain.draw(v, w, h, coef, R.n, state.roots.glow);
   } else {
-    density.draw(v, w, h, 1, state.fractal.gamma, state.fractal.cmap);
+    density.draw(v, w, h, 1, 1 / state.fractal.brightness, state.fractal.cmap);
   }
 }
 
@@ -309,7 +309,10 @@ function updateReadout() {
     const combos = Math.pow(k, f.degree + 1);
     const how = jobInfo.exhaustive ? 'all' : `sampled from ${k}${sup(f.degree + 1)} = ${fmtCount(combos)}`;
     const note = density.precisionNote;
-    el.innerHTML = `<div class="status"><b>degree ${f.degree}</b> · ${k} legal values<br>
+    const littlewood = k === 2 && f.legal.every(([x, y]) => Math.abs(Math.abs(x) - 1) < 1e-9 && Math.abs(y) < 1e-9)
+      && f.legal[0][0] !== f.legal[1][0];
+    el.innerHTML = `<div class="status"><b>${littlewood ? 'Littlewood' : 'Generalized Littlewood'} fractal</b><br>
+      degree ${f.degree} · ${k} allowed values<br>
       ${fmtCount(jobInfo.done)} / ${fmtCount(jobInfo.polys)} polynomials (${how})<br>
       <b>${fmtCount(density.totalPoints)}</b> roots · ${secs} s${jobInfo.preview ? ' · preview' : ''}${note ? ' · ' + note : ''}</div>
       <div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>`;
@@ -546,7 +549,7 @@ const syncers = [
   }, String, () => requestJob(false)),
   bindRange('f-budget', () => state.fractal.log10Budget, (v) => { state.fractal.log10Budget = v; },
     (v) => fmtCount(Math.pow(10, v)) + ' roots', () => {}, () => requestJob(false)),
-  bindRange('f-gamma', () => state.fractal.gamma, (v) => { state.fractal.gamma = v; }, (v) => v.toFixed(2), () => {}),
+  bindRange('f-bright', () => state.fractal.brightness, (v) => { state.fractal.brightness = v; }, (v) => v.toFixed(2), () => {}),
 ];
 
 $<HTMLSelectElement>('f-cmap').addEventListener('change', (e) => {
