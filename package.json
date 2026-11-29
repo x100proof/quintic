@@ -1,0 +1,19 @@
+{
+  "name": "quintic",
+  "private": true,
+  "repository": "github:x100proof/quintic",
+  "version": "0.1.0",
+  "description": "Interactive polynomial roots viewer: domain coloring with draggable roots/coefficients, and a Littlewood-style root fractal.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
+  }
+}

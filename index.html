@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Quintic — polynomial roots viewer</title>
+  <meta name="description" content="Drag the roots and coefficients of a polynomial over its domain-colored complex plane, or explore the fractal formed by the roots of every polynomial with restricted coefficients." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0b1e'/%3E%3Ccircle cx='10' cy='12' r='4' fill='%23ff5b6e'/%3E%3Ccircle cx='22' cy='11' r='4' fill='%2357e08c'/%3E%3Ccircle cx='16' cy='22' r='4' fill='%235b8cff'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <div id="stage">
+    <canvas id="gl"></canvas>
+    <canvas id="overlay"></canvas>
+  </div>
+
+  <aside id="panel" aria-label="Controls">
+    <header>
+      <h1>Quintic</h1>
+      <button id="collapse" class="icon" title="Hide controls" aria-label="Hide controls">–</button>
+    </header>
+    <div class="body">
+      <div class="tabs" role="tablist">
+        <button role="tab" data-mode="roots" aria-selected="true">Roots</button>
+        <button role="tab" data-mode="fractal" aria-selected="false">Fractal</button>
+      </div>
+
+      <section data-for="roots">
+        <label class="row">Degree <output id="r-deg-out"></output>
+          <input id="r-deg" type="range" min="1" max="8" step="1" /></label>
+        <label class="row">Glow <output id="r-glow-out"></output>
+          <input id="r-glow" type="range" min="0.05" max="2" step="0.01" /></label>
+        <div class="checks">
+          <label><input id="r-coefs" type="checkbox" checked /> Coefficients</label>
+          <label><input id="r-trails" type="checkbox" checked /> Trails</label>
+        </div>
+        <div class="buttons">
+          <button id="r-ref" title="Remember where each root is now; later loops show the resulting permutation">Set reference</button>
+          <button id="r-clear">Clear trails</button>
+          <button id="r-random">Randomize</button>
+        </div>
+        <p class="perm">Permutation: <span id="r-perm">—</span></p>
+        <p class="hint">Drag a numbered root and the coefficients follow. Drag a lettered coefficient and the roots follow. Loop a coefficient around and back, and the roots may come home swapped.</p>
+      </section>
+
+      <section data-for="fractal" hidden>
+        <label class="row">Degree <output id="f-deg-out"></output>
+          <input id="f-deg" type="range" min="1" max="24" step="1" /></label>
+        <label class="row">Legal coefficients <output id="f-k-out"></output>
+          <input id="f-k" type="range" min="2" max="5" step="1" /></label>
+        <label class="row">Root budget <output id="f-budget-out"></output>
+          <input id="f-budget" type="range" min="5" max="7.4" step="0.05" /></label>
+        <label class="row">Contrast <output id="f-gamma-out"></output>
+          <input id="f-gamma" type="range" min="0.3" max="2.5" step="0.05" /></label>
+        <label class="row inline">Colormap
+          <select id="f-cmap">
+            <option value="0">Inferno</option>
+            <option value="1">Magma</option>
+            <option value="2">Viridis</option>
+            <option value="3">Turbo</option>
+          </select></label>
+        <div class="buttons">
+          <button id="f-reset">Reset coefficients</button>
+        </div>
+        <p class="hint">Every polynomial of the chosen degree whose coefficients are drawn from the legal set (the ringed points) is solved, and the density of all their roots is plotted. Drag the legal points to reshape the fractal.</p>
+      </section>
+
+      <section class="common">
+        <div class="checks">
+          <label><input id="axes" type="checkbox" checked /> Axes</label>
+        </div>
+        <div class="buttons">
+          <button id="reset-view">Reset view</button>
+          <button id="copy-link">Copy link</button>
+        </div>
+        <div class="buttons">
+          <select id="export-scale" aria-label="Export scale">
+            <option value="1">1×</option>
+            <option value="2" selected>2×</option>
+            <option value="4">4×</option>
+          </select>
+          <label class="compact"><input id="export-overlay" type="checkbox" checked /> Handles</label>
+          <button id="export">Export PNG</button>
+        </div>
+      </section>
+    </div>
+  </aside>
+  <button id="expand" class="icon" title="Show controls" aria-label="Show controls" hidden>☰</button>
+
+  <div id="readout" aria-live="polite"></div>
+  <div id="toast" role="status"></div>
+  <noscript>This viewer needs JavaScript and WebGL2.</noscript>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>
