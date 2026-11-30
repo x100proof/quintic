@@ -62,16 +62,16 @@ export function encodeState(s: AppState): string {
   if (!s.axes) q.set('ax', '0');
   q.set('rd', String(s.roots.degree));
   q.set('ra', pair(s.roots.lead));
-  q.set('rr', s.roots.roots.map(pair).join(';'));
+  q.set('rr', s.roots.roots.map(pair).join('_'));
   q.set('rg', String(r5(s.roots.glow)));
   if (s.roots.view) q.set('rv', viewStr(s.roots.view));
   q.set('fd', String(s.fractal.degree));
-  q.set('fc', s.fractal.legal.map(pair).join(';'));
+  q.set('fc', s.fractal.legal.map(pair).join('_'));
   q.set('fb', String(r5(s.fractal.log10Budget)));
   q.set('fe', String(r5(s.fractal.brightness)));
   q.set('fm', String(s.fractal.cmap));
   if (s.fractal.view) q.set('fv', viewStr(s.fractal.view));
-  return q.toString().replace(/%2C/g, ',').replace(/%3B/g, ';');
+  return q.toString().replace(/%2C/g, ',');
 }
 
 const num = (x: string | undefined, lo: number, hi: number): number | null => {
@@ -87,7 +87,7 @@ function parsePair(s: string): [number, number] | null {
 }
 function parsePairs(s: string | null, max: number): [number, number][] | null {
   if (!s) return null;
-  const parts = s.split(';').slice(0, max).map(parsePair);
+  const parts = s.split(/[;_]/).slice(0, max).map(parsePair);
   return parts.every((p) => p) ? (parts as [number, number][]) : null;
 }
 function parseView(s: string | null): View | null {
