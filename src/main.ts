@@ -234,13 +234,27 @@ function drawGhosts(ctx: CanvasRenderingContext2D, w: number, h: number, v: View
     ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2); ctx.stroke();
   }
   ctx.restore();
-  // snapped: a halo says "you're home"
-  if (drag && ghost?.snapped && (drag.kind === 'root' || drag.kind === 'coef' || drag.kind === 'legal' || drag.kind === 'group')) {
+  // A blue halo marks home while you drag a single handle: soft while you're away (so you can
+  // see where to return), bright once you've snapped back onto it. Group drags have their own
+  // target glow, so they only get the snapped halo.
+  if (drag && ghost && (drag.kind === 'root' || drag.kind === 'coef' || drag.kind === 'legal' || drag.kind === 'group')) {
+    if (drag.kind === 'group' && !ghost.snapped) return;
     const { sx, sy } = place(v, w, h, ghost.x, ghost.y);
+    const r = drag.kind === 'coef' ? 15 : 10;
     ctx.save();
-    ctx.strokeStyle = 'rgba(142, 162, 255, 0.95)';
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(sx, sy, drag.kind === 'coef' ? 15 : 10, 0, Math.PI * 2); ctx.stroke();
+    ctx.shadowColor = 'rgba(142, 162, 255, 0.9)';
+    if (ghost.snapped) {
+      ctx.strokeStyle = 'rgba(142, 162, 255, 0.95)';
+      ctx.lineWidth = 2.5;
+      ctx.shadowBlur = 6;
+    } else {
+      ctx.strokeStyle = 'rgba(142, 162, 255, 0.8)';
+      ctx.lineWidth = 2;
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = 'rgba(142, 162, 255, 0.12)';
+      ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
   }
 }
