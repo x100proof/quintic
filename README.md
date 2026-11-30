@@ -17,6 +17,12 @@ It has two modes:
   ghosts in cycle notation, so you can try the commutator tricks from the video.
   Trails show where things have been: solid colored lines for roots, white dashed
   lines for coefficients.
+  While you drag a coefficient, ✕ marks show its **bad spots**: the values at
+  which two roots collide (for the constant term, where p'(z) = 0). Each ✕ is
+  labelled with the two roots that would collide if the coefficient went straight
+  there, and looping once round it swaps them. Only which ✕s a loop goes round,
+  and in what order, decides the permutation. *Bad spots for d* keeps the constant
+  term's spots on screen.
   **Shift-click** roots to put them in a cycle group (selection order = cycle
   order). Dragging any grouped root moves the whole group along arcs around its
   centre: each root heads for the next one's position, the direction you drag

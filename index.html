@@ -33,6 +33,7 @@
         <div class="checks">
           <label><input id="r-coefs" type="checkbox" checked /> Coefficients</label>
           <label><input id="r-trails" type="checkbox" checked /> Trails</label>
+          <label title="Values of the constant term at which two roots collide. Looping it round one swaps the two roots on its label."><input id="r-bad" type="checkbox" /> Bad spots for <i id="r-bad-letter" class="math">d</i></label>
         </div>
         <div class="buttons">
           <button id="r-fix" title="Move the ghosts to where the roots and coefficients are now">Fix roots/coefficients</button>
@@ -42,7 +43,7 @@
         </div>
         <p class="perm">Permutation: <span id="r-perm">—</span></p>
         <p class="perm">Cycle group: <span id="r-group">none</span></p>
-        <p class="hint">Drag a numbered root and the coefficients follow. Drag a lettered coefficient and the roots follow. Ghosts mark where each handle was fixed; drag back near one and the handle snaps home. <em>Fix</em> moves the ghosts to the current positions. <strong>Shift-click</strong> roots to group them; drag any grouped root and the whole group cycles along arcs in selection order, landing together. The glowing ring marks where the dragged root lands next. Esc clears the group. Loop a coefficient around and back, and the roots may come home swapped.</p>
+        <p class="hint">Drag a numbered root and the coefficients follow. Drag a lettered coefficient and the roots follow. Ghosts mark where each handle was fixed; drag back near one and the handle snaps home. <em>Fix</em> moves the ghosts to the current positions. <strong>Shift-click</strong> roots to group them; drag any grouped root and the whole group cycles along arcs in selection order, landing together. The glowing ring marks where the dragged root lands next. Esc clears the group. Loop a coefficient around and back, and the roots may come home swapped. While you drag a coefficient, ✕ marks its <strong>bad spots</strong>, where two roots collide; looping once round a ✕ swaps the two roots on its label.</p>
       </section>
 
       <section data-for="fractal" hidden>

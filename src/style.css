@@ -50,6 +50,7 @@ button:hover, select:hover { background: rgba(142, 162, 255, 0.16); }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 button.icon { width: 28px; height: 28px; padding: 0; font-size: 15px; line-height: 1; }
 #expand { position: fixed; top: 16px; left: 16px; background: var(--panel); backdrop-filter: blur(10px); }
+i.math { font-family: var(--math); font-size: 15px; }
 .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
 .perm { margin: 8px 0 0; color: var(--muted); }
 #r-perm, #r-group { color: var(--text); font-family: var(--math); font-size: 15px; }

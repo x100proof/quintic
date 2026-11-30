@@ -4,6 +4,7 @@ import { decodeState, encodeState, DEFAULT_LEGAL, type AppState } from './state.
 import { toScreen, toWorld, zoomAt, fitView, niceStep, type View } from './view.ts';
 import { fmtComplex, fmtTick, fmtCount, sup, sub } from './format.ts';
 import { makeCycle, progress, groupPositions, arcPoint, wrapPi, type Cycle } from './cycle.ts';
+import { badSpots, type BadSpot } from './badspots.ts';
 import FractalWorker from './fractal.worker.ts?worker';
 import type { FractalJob, FractalMsg } from './fractal.worker.ts';
 
@@ -259,6 +260,57 @@ function drawGhosts(ctx: CanvasRenderingContext2D, w: number, h: number, v: View
   }
 }
 
+let badCache: { key: string; spots: BadSpot[] } = { key: '', spots: [] };
+
+/** Bad spots of coefficient j for the current polynomial (cached until anything changes). */
+function currentBadSpots(j: number): BadSpot[] {
+  const n = R.n;
+  const key = [j, n, ...R.cr.subarray(0, n + 1), ...R.ci.subarray(0, n + 1), ...R.zr.subarray(0, n), ...R.zi.subarray(0, n)].join(',');
+  if (badCache.key !== key) badCache = { key, spots: badSpots(n, j, R.cr, R.ci, R.zr, R.zi) };
+  return badCache.spots;
+}
+
+/** Which coefficient's bad spots to show: the one being dragged, else the constant term if asked. */
+function badSpotCoefficient(): number | null {
+  if (drag?.kind === 'coef') return drag.j;
+  if ($<HTMLInputElement>('r-bad').checked && $<HTMLInputElement>('r-coefs').checked) return 0;
+  return null;
+}
+
+function drawBadSpots(ctx: CanvasRenderingContext2D, w: number, h: number, v: View, j: number) {
+  const spots = currentBadSpots(j);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.font = '600 11px system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  for (const s of spots) {
+    const [sx, sy] = toScreen(v, w, h, s.x, s.y);
+    if (sx < -20 || sy < -20 || sx > w + 20 || sy > h + 20) continue;
+    // the cross
+    const a = 6;
+    for (const [lw, col] of [[4.5, 'rgba(0,0,0,0.6)'], [2, '#fff']] as const) {
+      ctx.lineWidth = lw; ctx.strokeStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(sx - a, sy - a); ctx.lineTo(sx + a, sy + a);
+      ctx.moveTo(sx + a, sy - a); ctx.lineTo(sx - a, sy + a);
+      ctx.stroke();
+    }
+    // label: the roots that collide here, in their colours ("2·3"), or "3→∞" for an escape
+    if (!s.roots) continue;
+    const parts: [string, string][] = [];
+    const rc = (i: number) => ROOT_COLORS[i % ROOT_COLORS.length];
+    if (s.escape) parts.push([String(s.roots[0] + 1), rc(s.roots[0])], ['→∞', '#e8ecff']);
+    else parts.push([String(s.roots[0] + 1), rc(s.roots[0])], ['·', '#e8ecff'], [String(s.roots[1] + 1), rc(s.roots[1])]);
+    const tw = parts.reduce((acc, [t]) => acc + ctx.measureText(t).width, 0);
+    const lx = sx + 10, ly = sy + 12;
+    ctx.fillStyle = 'rgba(8,8,24,0.8)';
+    ctx.beginPath(); ctx.roundRect(lx - 4, ly - 8, tw + 8, 16, 5); ctx.fill();
+    let x = lx;
+    for (const [t, col] of parts) { ctx.fillStyle = col; ctx.textAlign = 'left'; ctx.fillText(t, x, ly + 0.5); x += ctx.measureText(t).width; }
+  }
+  ctx.restore();
+}
+
 function drawOverlay(ctx: CanvasRenderingContext2D, w: number, h: number) {
   const v = curView();
   if (state.axes) drawAxes(ctx, w, h, v);
@@ -296,6 +348,8 @@ function drawOverlay(ctx: CanvasRenderingContext2D, w: number, h: number) {
       });
       ctx.globalAlpha = 1;
     }
+    const badJ = badSpotCoefficient();
+    if (badJ !== null) drawBadSpots(ctx, w, h, v, badJ);
     if ($<HTMLInputElement>('r-coefs').checked) {
       ctx.font = 'italic 17px "STIX Two Math", "Cambria Math", "Times New Roman", serif';
       ctx.textAlign = 'center';
@@ -469,6 +523,7 @@ function updateReadout() {
     el.innerHTML = `<div class="eq">p(z) = ${terms.join(' + ')}</div>
       <div class="cols"><table class="coefs">${coefRows}</table><table>${rootRows}</table></div>`;
     $('r-perm').textContent = permutationText();
+    $('r-bad-letter').textContent = LETTERS[R.n];
     $('r-group').textContent = group.length === 0 ? 'none'
       : group.length === 1 ? `${group[0] + 1} (shift-click another root)`
       : [...group, group[0]].map((r) => r + 1).join(' → ');
@@ -811,7 +866,7 @@ $<HTMLSelectElement>('f-cmap').addEventListener('change', (e) => {
   state.fractal.cmap = +(e.target as HTMLSelectElement).value;
   scheduleSave(); invalidate();
 });
-for (const id of ['r-coefs', 'r-trails']) $(id).addEventListener('change', invalidate);
+for (const id of ['r-coefs', 'r-trails', 'r-bad']) $(id).addEventListener('change', invalidate);
 $<HTMLInputElement>('axes').addEventListener('change', (e) => {
   state.axes = (e.target as HTMLInputElement).checked; scheduleSave(); invalidate();
 });
